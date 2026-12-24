@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Photoreal Tilted Spiral Galaxy</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+        background: #020208;
+      }
+
+      #galaxy-canvas {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="galaxy-canvas"></canvas>
+
+    <script>
+      const canvas = document.getElementById("galaxy-canvas");
+      const ctx = canvas.getContext("2d");
+
+      const config = {
+        tiltRad: (-21 * Math.PI) / 180,
+        squashY: 0.34,
+        secondsPerTurn: 48,
+        texSize: 768,
+      };
+
+      function hash2(ix, iy) {
+        const n = Math.sin(ix * 127.1 + iy * 311.7) * 43758.5453123;
+        return n - Math.floor(n);
+      }
+
+      function smoothNoise(x, y) {
+        const ix = Math.floor(x);
+        const iy = Math.floor(y);
+        const fx = x - ix;
+        const fy = y - iy;
+        const ux = fx * fx * (3 - 2 * fx);
+        const uy = fy * fy * (3 - 2 * fy);
+
+        const a = hash2(ix, iy);
+        const b = hash2(ix + 1, iy);
+        const c = hash2(ix, iy + 1);
+        const d = hash2(ix + 1, iy + 1);
+
+        return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+      }
+
+      function fbm(x, y, octaves = 5) {
+        let sum = 0;
+        let amp = 0.5;
+        let freq = 1;
+        for (let i = 0; i < octaves; i++) {
+          sum += amp * smoothNoise(x * freq, y * freq);
+          freq *= 2.04;
+          amp *= 0.5;
+        }
+        return sum;
+      }
+
+      function clamp01(v) {
+        return v < 0 ? 0 : v > 1 ? 1 : v;
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        const t = clamp01((x - edge0) / (edge1 - edge0));
+        return t * t * (3 - 2 * t);
+      }
+
+      function bakeGalaxyDisk(size) {
+        const off = document.createElement("canvas");
+        off.width = size;
+        off.height = size;
+        const octx = off.getContext("2d");
+        const img = octx.createImageData(size, size);
+        const data = img.data;
+        const half = size * 0.5;
+
+        for (let py = 0; py < size; py++) {
+          const ny = (py - half) / half;
+          for (let px = 0; px < size; px++) {
+            const nx = (px - half) / half;
+            const r = Math.hypot(nx, ny);
+            const idx = (py * size + px) * 4;
+
+            if (r >= 1) {
+              data[idx + 3] = 0;
+              continue;
+            }
+
+            const theta = Math.atan2(ny, nx);
+            const logR = Math.log(r + 0.055);
+
+            const warpX = fbm(nx * 3.2 + 4.1, ny * 3.2 - 1.7, 4) - 0.5;
+            const warpY = fbm(nx * 3.2 - 2.6, ny * 3.2 + 5.3, 4) - 0.5;
+            const wAngle =
+              theta + (warpX * 0.48 + warpY * 0.48) * (0.25 + r * 0.9);
+
+            const wind = 5.4 * logR;
+            const majorSpiral = 0.5 + 0.5 * Math.cos(2 * wAngle - wind);
+            const minorSpiral =
+              0.5 + 0.5 * Math.cos(4 * wAngle - wind * 1.15 + 1.1);
+            const fineRings = 0.5 + 0.5 * Math.sin(r * 46 + warpX * 7.5);
+
+            const sx = Math.cos(wAngle - wind * 0.42) * (1.5 + r * 4.4);
+            const sy = Math.sin(wAngle - wind * 0.42) * (1.5 + r * 4.4);
+            const gas = fbm(sx + 2.3, sy - 1.9, 5);
+            const wisps = fbm(sx * 2.1 - 3.7, sy * 2.1 + 2.8, 4);
+
+            const edgeFade = 1 - smoothstep(0.56, 0.99, r);
+            const diskProfile = Math.exp(-r * 2.55) * edgeFade;
+
+            const armMask =
+              Math.pow(majorSpiral, 1.35) * 0.72 +
+              Math.pow(minorSpiral, 2.0) * 0.28;
+
+            const brightness =
+              diskProfile * (0.48 + armMask * 0.95) * (0.45 + gas * 0.95) +
+              Math.exp(-r * 11.5) * 1.35;
+
+            const dustWave = 0.5 + 0.5 * Math.cos(2 * wAngle - wind + 1.35);
+            const dustLane =
+              smoothstep(0.11, 0.26, r) *
+              (1 - smoothstep(0.68, 0.96, r)) *
+              Math.pow(dustWave, 2.1) *
+              smoothstep(0.36, 0.72, wisps) *
+              0.82;
+
+            const lit = clamp01(brightness * (1 - dustLane * 0.78));
+            const ringGlow =
+              smoothstep(0.05, 0.16, r) *
+              (1 - smoothstep(0.32, 0.62, r)) *
+              fineRings *
+              0.22;
+
+            const coreW = Math.exp(-r * 8.2);
+            const amberW = clamp01(
+              Math.exp(-Math.pow((r - 0.24) / 0.2, 2)) * (0.75 + gas * 0.5)
+            );
+            const rustW = clamp01(
+              dustLane * 0.85 +
+                smoothstep(0.28, 0.58, r) *
+                  (1 - smoothstep(0.58, 0.88, r)) *
+                  0.45
+            );
+            const blueW = clamp01(
+              smoothstep(0.42, 0.78, r) * (0.55 + armMask * 0.65)
+            );
+
+            let R =
+              255 * coreW * 1.15 +
+              255 * amberW * 0.98 +
+              128 * rustW * 0.55 +
+              108 * blueW * 0.62;
+            let G =
+              242 * coreW * 1.1 +
+              146 * amberW * 0.92 +
+              48 * rustW * 0.42 +
+              124 * blueW * 0.66;
+            let B =
+              186 * coreW * 1.05 +
+              42 * amberW * 0.72 +
+              36 * rustW * 0.35 +
+              235 * blueW * 0.95;
+
+            const intensity = clamp01(lit + ringGlow);
+            R = R * intensity + 28 * dustLane * edgeFade * (1 - r * 0.55);
+            G = G * intensity + 10 * dustLane * edgeFade * (1 - r * 0.55);
+            B = B * intensity + 12 * dustLane * edgeFade * (1 - r * 0.4);
+
+            data[idx] = Math.round(clamp01(1 - Math.exp(-R / 155)) * 255);
+            data[idx + 1] = Math.round(clamp01(1 - Math.exp(-G / 155)) * 255);
+            data[idx + 2] = Math.round(clamp01(1 - Math.exp(-B / 155)) * 255);
+            data[idx + 3] = Math.round(
+              clamp01((intensity * 1.35 + dustLane * 0.55) * edgeFade) * 255
+            );
+          }
+        }
+
+        octx.putImageData(img, 0, 0);
+        return off;
+      }
+
+      const galaxyDisk = bakeGalaxyDisk(config.texSize);
+
+      let width = 0;
+      let height = 0;
+      let bgStars = [];
+      let armStars = [];
+      let nebulae = [];
+
+      function buildStarLayers() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        width = window.innerWidth;
+        height = window.innerHeight;
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        bgStars = Array.from({ length: 750 }, () => {
+          const p = Math.random();
+          let rgb = "235, 242, 255";
+          if (p < 0.2) rgb = "255, 194, 118";
+          else if (p < 0.48) rgb = "148, 182, 255";
+          return {
+            x: Math.random() * width,
+            y: Math.random() * height,
+            r: 0.35 + Math.pow(Math.random(), 4.2) * 1.45,
+            a: 0.25 + Math.random() * 0.75,
+            phase: Math.random() * Math.PI * 2,
+            rgb,
+          };
+        });
+
+        armStars = Array.from({ length: 1600 }, (_, i) => {
+          const t = 0.16 + Math.pow(Math.random(), 1.1) * 0.82;
+          const arm = (i % 2) * Math.PI;
+          const wind = 2.7 * Math.log(t + 0.055);
+          const angle = arm + wind + (Math.random() - 0.5) * (0.28 + t * 0.55);
+          const isOuter = t > 0.54;
+          return {
+            t,
+            angle,
+            r: 0.35 + Math.pow(Math.random(), 3.6) * 1.05,
+            a: 0.22 + Math.random() * 0.62,
+            rgb: isOuter ? "165, 192, 255" : "255, 206, 138",
+          };
+        });
+
+        nebulae = [
+          { x: 0.33, y: 0.23, rad: 0.16, rgb: "225, 118, 28", a: 0.14 },
+          { x: 0.45, y: 0.88, rad: 0.19, rgb: "235, 112, 22", a: 0.18 },
+          { x: 0.72, y: 0.63, rad: 0.22, rgb: "78, 108, 228", a: 0.14 },
+          { x: 0.78, y: 0.26, rad: 0.2, rgb: "118, 86, 185", a: 0.13 },
+        ];
+      }
+
+      window.addEventListener("resize", buildStarLayers);
+      buildStarLayers();
+
+      let startTime = null;
+
+      function render(now) {
+        if (!startTime) startTime = now;
+        const elapsed = (now - startTime) / 1000;
+        const spinAngle = -((elapsed / config.secondsPerTurn) * Math.PI * 2);
+
+        const cx = width * 0.5;
+        const cy = height * 0.46;
+        const diskRadius = Math.max(width, height) * 0.64;
+
+        ctx.globalCompositeOperation = "source-over";
+        ctx.fillStyle = "#020208";
+        ctx.fillRect(0, 0, width, height);
+
+        for (const s of bgStars) {
+          const twinkle = 0.82 + 0.18 * Math.sin(elapsed * 1.7 + s.phase);
+          ctx.fillStyle = `rgba(${s.rgb}, ${(s.a * twinkle).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.globalCompositeOperation = "lighter";
+        for (const n of nebulae) {
+          const rx = n.x * width;
+          const ry = n.y * height;
+          const rad = n.rad * Math.max(width, height);
+          const g = ctx.createRadialGradient(rx, ry, 0, rx, ry, rad);
+          g.addColorStop(0, `rgba(${n.rgb}, ${n.a})`);
+          g.addColorStop(1, "rgba(0, 0, 0, 0)");
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(rx, ry, rad, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.save();
+        ctx.globalCompositeOperation = "source-over";
+        ctx.translate(cx, cy);
+        ctx.rotate(config.tiltRad);
+        ctx.scale(1, config.squashY);
+        ctx.rotate(spinAngle);
+        ctx.drawImage(
+          galaxyDisk,
+          -diskRadius,
+          -diskRadius,
+          diskRadius * 2,
+          diskRadius * 2
+        );
+
+        ctx.globalCompositeOperation = "lighter";
+        for (const st of armStars) {
+                const d = st.t * diskRadius;
+const sx = Math.cos(st.angle) * d;
+const sy = Math.sin(st.angle) * d;
+ctx.fillStyle = rgba(${st.rgb}, ${st.a.toFixed(3)});
+ctx.fillRect(sx, sy, st.r, st.r * (1 / config.squashY) * 0.48);
+}
+ctx.restore();
+ctx.save();
+ctx.globalCompositeOperation = "lighter";
+ctx.translate(cx, cy);
+ctx.rotate(config.tiltRad);
+ctx.scale(1, config.squashY * 1.12);
+const core = ctx.createRadialGradient(0, 0, 0, 0, 0, diskRadius * 0.24);
+core.addColorStop(0, "rgba(255, 248, 214, 0.72)");
+core.addColorStop(0.38, "rgba(255, 168, 56, 0.28)");
+core.addColorStop(1, "rgba(0, 0, 0, 0)");
+ctx.fillStyle = core;   
+ctx.beginPath();
+ctx.arc(0, 0, diskRadius * 0.24, 0, Math.PI * 2);
+ctx.fill();
+ctx.restore();
+requestAnimationFrame(render);
+}
+
+requestAnimationFrame(render)
